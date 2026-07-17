@@ -15,8 +15,9 @@ Web 版：[triochat.me](https://triochat.me)
 ## 安装
 
 ```bash
-npx triochat          # 直接运行
-npm i -g triochat     # 或全局安装
+npx triochat                          # 直接运行
+npm i -g triochat                     # 或全局安装
+brew install gejiliang/tap/triochat   # 或 Homebrew
 ```
 
 首次运行进入 TUI 配置向导：**支持配置多个 provider**（one-api / new-api / SiliconFlow / OpenRouter / ollama / vLLM 均可），每个 provider 填 baseURL + API key 后自动拉取模型列表，模型槽位（**1-6 个**）可**跨 provider 混用**（如槽位 A 走网关、槽位 B 走本地 ollama），写入 `~/.triochat/config.json`。**启动前配置已完整（配置文件或环境变量）则不会进入向导**——适合脚本和 CI：

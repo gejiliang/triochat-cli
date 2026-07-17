@@ -6,6 +6,8 @@ Multi-model AI roundtable in your terminal: compare answers side by side, run st
 
 ```bash
 npx triochat
+# 或
+brew install gejiliang/tap/triochat
 ```
 
 **完整文档 / Full docs: [cli/README.md](cli/README.md)** · Web 版: [triochat.me](https://triochat.me)
