@@ -121,6 +121,8 @@ export class TuiController {
   private abortController: AbortController | null = null
   private listeners = new Set<() => void>()
   private notifyTimer: ReturnType<typeof setTimeout> | null = null
+  /** 增量落盘失败只警告一次（成功后复位），避免生成过程中刷屏 */
+  private progressSaveWarned = false
 
   constructor(options: TuiControllerOptions) {
     this.mode = options.mode
@@ -431,6 +433,22 @@ export class TuiController {
       labels: this.labels,
       signal: this.abortController?.signal,
       makeRenderer: (kind, ctx) => this.makeTuiRenderer(kind, ctx),
+      onProgress: content => this.persistProgress(content),
+    }
+  }
+
+  /** 逐 speaker 增量落盘：静默写盘（不打印保存行），中断/崩溃时已完成内容不丢 */
+  private persistProgress(content: SavedConversation): void {
+    if (this.noSave || !this.current) return
+    this.current.content = content
+    try {
+      saveSession(this.current.meta, this.current.content)
+      this.progressSaveWarned = false
+    } catch (error) {
+      if (!this.progressSaveWarned) {
+        this.progressSaveWarned = true
+        this.pushSystem(`✖ ${(error as Error).message}`, 'error')
+      }
     }
   }
 

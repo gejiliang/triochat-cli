@@ -68,15 +68,29 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
     return 1
   }
 
+  const meta = newConversationMeta(options.mode, question)
+  let content: SavedConversation = { userMessage: question, mode: options.mode }
+
   const io: SessionIO = {
     promptUser: null,
     out: process.stdout,
     json: options.json,
     labels,
+    // 逐 speaker 增量落盘：进程被杀时已完成内容不丢。中途写盘失败静默
+    // （结束时的 saveSession 会再写一次并把错误抛给顶层显式报告）
+    ...(options.noSave
+      ? {}
+      : {
+          onProgress: (snapshot: SavedConversation) => {
+            content = snapshot
+            try {
+              saveSession(meta, content)
+            } catch {
+              /* 末尾 saveSession 显式报错 */
+            }
+          },
+        }),
   }
-
-  const meta = newConversationMeta(options.mode, question)
-  let content: SavedConversation = { userMessage: question, mode: options.mode }
 
   if (options.mode === 'compare') {
     const turn = await runCompareTurn([], question, io)

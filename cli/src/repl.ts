@@ -56,6 +56,8 @@ export async function startRepl(options: ReplOptions): Promise<void> {
 
   const promptText = () => `${dim(`[${mode}]`)} > `
 
+  let progressSaveWarned = false
+
   const makeIO = (): SessionIO => ({
     promptUser: async question => {
       const answer = await rl.question(question)
@@ -65,6 +67,20 @@ export async function startRepl(options: ReplOptions): Promise<void> {
     json: false,
     labels,
     signal: abortController?.signal,
+    // 逐 speaker 增量落盘（静默）：中断/崩溃时已完成内容不丢
+    onProgress: content => {
+      if (options.noSave || !current) return
+      current.content = content
+      try {
+        saveSession(current.meta, current.content)
+        progressSaveWarned = false
+      } catch (error) {
+        if (!progressSaveWarned) {
+          progressSaveWarned = true
+          out.write(`${red(`✖ ${(error as Error).message}`)}\n`)
+        }
+      }
+    },
   })
 
   const persist = (): void => {

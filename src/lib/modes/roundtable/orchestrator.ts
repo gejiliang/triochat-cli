@@ -140,15 +140,8 @@ export const roundtableOrchestrator: Orchestrator = {
       const references = extractReferences(fullContent, discussionHistory, speakers)
       const replyTo = references.map(r => r.turnId || r.speakerId)
 
-      yield {
-        type: 'speaker-done',
-        speakerId: speaker.id,
-        speakerLabel: speaker.label,
-        content: fullContent,
-        metadata: { round, totalRounds, turnId, references, replyTo, usage, durationMs: Date.now() - startedAt },
-      }
-
-      // Add to history for subsequent speakers in the same round
+      // 先入史再发事件：speaker-done 发出时 history 已含该发言，
+      // 消费方（CLI 增量落盘等）在事件点拿到的即完整累积状态
       discussionHistory.push({
         id: turnId,
         speakerId: speaker.id,
@@ -158,6 +151,14 @@ export const roundtableOrchestrator: Orchestrator = {
         references,
         replyTo,
       })
+
+      yield {
+        type: 'speaker-done',
+        speakerId: speaker.id,
+        speakerLabel: speaker.label,
+        content: fullContent,
+        metadata: { round, totalRounds, turnId, references, replyTo, usage, durationMs: Date.now() - startedAt },
+      }
     }
 
     // Signal that this round is done

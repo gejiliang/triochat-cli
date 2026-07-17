@@ -25,6 +25,12 @@ export interface SessionIO {
   signal?: AbortSignal
   /** 自定义渲染器工厂（TUI 注入）；缺省用 ANSI 流式渲染 */
   makeRenderer?: (kind: RendererKind, ctx: RendererFactoryContext) => Renderer
+  /**
+   * 增量落盘回调：sequential 模式（roundtable/review）每个发言者完成后
+   * 携带当前累积内容调用，消费方应立即写盘 —— 中断/崩溃时最后一次快照
+   * 即已完成部分。compare 保持 turn 粒度（未完成 turn 没有合法存储结构）。
+   */
+  onProgress?: (content: SavedConversation) => void
 }
 
 function modelNames(): Record<string, string> {
@@ -74,6 +80,17 @@ export async function runRoundtable(
   let concludeEarly = false
   let roundsRun = 0
 
+  // 当前累积内容快照（history/guidances 为引用，消费方须立即序列化）
+  const progressSnapshot = (roundtableRound: number): SavedConversation => ({
+    userMessage: question,
+    mode: 'roundtable',
+    originalQuestion: question,
+    roundtableHistory: history,
+    roundtableGuidances: guidances,
+    roundtableRound,
+    conclusion,
+  })
+
   for (let round = 1; round <= totalRounds; round++) {
     if (io.signal?.aborted) break
     await consume(
@@ -90,6 +107,10 @@ export async function runRoundtable(
         },
       }),
       renderer,
+      event => {
+        // 发言者完成即快照落盘：中断/崩溃时已完成的发言不丢
+        if (event.type === 'speaker-done') io.onProgress?.(progressSnapshot(round))
+      },
     )
     roundsRun = round
     userGuidance = undefined
@@ -122,7 +143,10 @@ export async function runRoundtable(
       }),
       renderer,
       event => {
-        if (event.type === 'conclusion') conclusion = event.content
+        if (event.type === 'conclusion') {
+          conclusion = event.content
+          io.onProgress?.(progressSnapshot(concludeEarly ? roundsRun : totalRounds))
+        }
       },
     )
   }
@@ -231,6 +255,8 @@ export async function runReview(question: string, io: SessionIO): Promise<Review
       })
       if (phase === 'generate') result.generatorOutput = event.content
       if (phase === 'review') result.reviewerOutput = event.content
+      // 每个阶段完成即快照落盘（生成→审查，中断时已完成阶段不丢）
+      io.onProgress?.({ userMessage: question, mode: 'review', messages: result.messages })
     },
   )
   renderer.finish()
