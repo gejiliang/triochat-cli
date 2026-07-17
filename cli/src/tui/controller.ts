@@ -6,7 +6,15 @@ import { checkContentSafety } from '@/lib/security-core'
 import { getRegionModels } from '@/lib/region'
 import type { ConversationMeta, SavedConversation } from '@/lib/session-types'
 import { parseReplCommand } from '../commands'
-import { applyConfigToEnvForce, getConfigPath, loadConfig, saveConfig, type CliConfig } from '../config'
+import {
+  applyConfigToEnvForce,
+  applyEnvSlots,
+  getConfigPath,
+  loadConfig,
+  saveConfig,
+  type CliConfig,
+  type EnvSlot,
+} from '../config'
 import { autoExportSession, exportSessionToFile } from '../export'
 import { getHelpText, getLabels, type CliLabels, type CliLanguage } from '../i18n'
 import type { Renderer } from '../render'
@@ -108,6 +116,8 @@ export class TuiController {
   note = ''
   /** 请求 App 切换到配置向导视图（'model' = 只改模型） */
   wizardRequest: 'config' | 'model' | null = null
+  /** 请求 App 显示会话级模型选择器（/new、/mode 开新会话时） */
+  modelPickerRequest = false
   /** 会话累计 token 消耗（/new、/mode 重置） */
   sessionUsage = { prompt: 0, completion: 0 }
   /** 当前生成开始时刻（用于界面计时） */
@@ -192,14 +202,10 @@ export class TuiController {
           return
         }
         this.mode = cmd.mode
-        this.current = null
-        this.sessionUsage = { prompt: 0, completion: 0 }
-        this.pushSystem(this.labels.modeSwitched(this.mode))
+        this.startNewConversation()
         return
       case 'new':
-        this.current = null
-        this.sessionUsage = { prompt: 0, completion: 0 }
-        this.pushSystem(this.labels.modeSwitched(this.mode))
+        this.startNewConversation()
         return
       case 'list': {
         const sessions = listSessions()
@@ -277,6 +283,23 @@ export class TuiController {
         this.pushSystem(this.labels.unknownCommand(cmd.raw), 'warn')
         return
     }
+  }
+
+  /** 开新会话：重置状态并弹出会话级模型选择器（Enter/Esc 可一键沿用） */
+  private startNewConversation(): void {
+    this.current = null
+    this.sessionUsage = { prompt: 0, completion: 0 }
+    this.modelPickerRequest = true
+    this.notify(true)
+  }
+
+  /** 会话级模型选择完成：selection 为 null = 沿用当前阵容 */
+  completeModelPicker(selection: EnvSlot[] | null): void {
+    this.modelPickerRequest = false
+    if (selection) applyEnvSlots(selection)
+    this.pushSystem(this.labels.modeSwitched(this.mode))
+    if (selection) this.pushSystem(this.labels.picker.sessionModels(this.modelSummary()))
+    this.notify(true)
   }
 
   /** 向导（/config、/model）完成：强制刷新 env，界面提示 */

@@ -306,6 +306,62 @@ export function missingApiKeys(region: CliRegion): string[] {
 
 const MODEL_SLOT_ENVS = SLOT_LETTERS.map(X => `LLM_MODEL_${X}`)
 
+// ─── 会话级模型槽位（env 快照与重排，不写盘） ───────────────────
+
+export interface EnvSlot {
+  model: string
+  label?: string
+  baseUrl?: string
+  apiKey?: string
+}
+
+/** 槽位显示名：显式 label > 模型名尾段 */
+export function envSlotLabel(slot: EnvSlot): string {
+  return slot.label || slot.model.split('/').pop() || slot.model
+}
+
+/** 读取当前 env 槽位快照（LLM_MODEL_A..F，遇缺口截断），含槽位级凭据 */
+export function readEnvSlots(): EnvSlot[] {
+  const slots: EnvSlot[] = []
+  for (const X of SLOT_LETTERS) {
+    const model = process.env[`LLM_MODEL_${X}`]
+    if (!model) break
+    slots.push({
+      model,
+      ...(process.env[`LLM_MODEL_${X}_LABEL`] ? { label: process.env[`LLM_MODEL_${X}_LABEL`] } : {}),
+      ...(process.env[`LLM_MODEL_${X}_BASE_URL`] ? { baseUrl: process.env[`LLM_MODEL_${X}_BASE_URL`] } : {}),
+      ...(process.env[`LLM_MODEL_${X}_API_KEY`] ? { apiKey: process.env[`LLM_MODEL_${X}_API_KEY`] } : {}),
+    })
+  }
+  return slots
+}
+
+/**
+ * 会话级重排：把选中的槽位（有序，顺序 = 角色/列顺序）写回 LLM_MODEL_A..，
+ * 不足 3 个循环补齐（roundtable/review 三角色语义），多余槽位 env 清除。
+ * 只改 env 不写盘：影响当前进程的后续会话，重启回到配置文件。
+ */
+export function applyEnvSlots(selection: EnvSlot[]): void {
+  if (selection.length === 0) return
+  const cycled = Array.from(
+    { length: Math.max(MIN_SLOTS, Math.min(selection.length, MAX_SLOTS)) },
+    (_, i) => selection[i % selection.length],
+  )
+  SLOT_LETTERS.forEach((X, i) => {
+    const slot = cycled[i]
+    const fields: [string, string | undefined][] = [
+      [`LLM_MODEL_${X}`, slot?.model],
+      [`LLM_MODEL_${X}_LABEL`, slot?.label],
+      [`LLM_MODEL_${X}_BASE_URL`, slot?.baseUrl],
+      [`LLM_MODEL_${X}_API_KEY`, slot?.apiKey],
+    ]
+    for (const [key, value] of fields) {
+      if (value) process.env[key] = value
+      else delete process.env[key]
+    }
+  })
+}
+
 /**
  * 用户只设了部分 LLM_MODEL_A/B/C 时，用已设的值循环补齐前三个 slot
  * （核心 region.ts 按 slot 独立覆盖，补齐在 CLI 层完成）。

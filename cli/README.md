@@ -47,7 +47,9 @@ triochat config                       # 查看配置（key 打码）
 triochat config --init                # 重新配置
 ```
 
-TUI 内输入 `/` 弹出命令菜单（↑↓ 选择、Tab 补全、Enter 执行）：`/mode` `/new` `/list` `/load` `/export` `/model`（重新选模型）`/config`（重新配置）`/lang` 等。生成中 Esc 或 Ctrl+C 中断当前生成；compare 完成后输入 1-3 选择最佳回复继续多轮。
+TUI 内输入 `/` 弹出命令菜单（↑↓ 选择、Tab 补全、Enter 执行）：`/mode` `/new` `/list` `/load` `/export` `/model`（重新选模型）`/config`（重新配置）`/lang` 等。生成中 Esc 或 Ctrl+C 中断当前生成；compare 完成后输入数字选择最佳回复继续多轮。
+
+**每场对话可选模型阵容**：`/new` 或 `/mode` 开新会话时弹出选择器，空格按顺序勾选本场要用的模型（勾选顺序 = compare 列顺序 / roundtable 的支持者→批判者→综合者 / review 的生成者→审查者），直接 Enter 或 Esc 一键沿用当前阵容。只影响本场（不写配置），重启回到 config.json 的默认槽位。
 
 ## 配置
 

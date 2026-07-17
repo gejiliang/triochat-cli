@@ -5,7 +5,15 @@ import { checkContentSafety } from '@/lib/security-core'
 import type { ConversationMeta, SavedConversation } from '@/lib/session-types'
 import { bold, dim, red, yellow } from './ansi'
 import { parseReplCommand } from './commands'
-import { getConfigPath, loadConfig, saveConfig, type CliConfig } from './config'
+import {
+  applyEnvSlots,
+  envSlotLabel,
+  getConfigPath,
+  loadConfig,
+  readEnvSlots,
+  saveConfig,
+  type CliConfig,
+} from './config'
 import { autoExportSession, exportSessionToFile } from './export'
 import { getHelpText, getLabels, type CliLanguage } from './i18n'
 import { runCompareTurn, runReview, runRevise, runRoundtable, type SessionIO } from './session'
@@ -111,6 +119,24 @@ export async function startRepl(options: ReplOptions): Promise<void> {
     content: { userMessage: question, mode },
   })
 
+  /** 新会话的模型选择（readline 版）：列出当前槽位，输序号重排，回车沿用 */
+  const pickSessionModels = async (): Promise<void> => {
+    const slots = readEnvSlots()
+    if (slots.length === 0) return
+    out.write(`${labels.picker.title}\n`)
+    slots.forEach((slot, i) => out.write(`  ${i + 1}. ${envSlotLabel(slot)}\n`))
+    const answer = (await rl.question(labels.picker.replAsk)).trim()
+    if (!answer) return
+    const selection = answer
+      .split(/[,，]/)
+      .map(part => Number.parseInt(part.trim(), 10))
+      .filter(n => Number.isInteger(n) && n >= 1 && n <= slots.length)
+      .map(n => slots[n - 1])
+    if (selection.length === 0) return
+    applyEnvSlots(selection)
+    out.write(`${dim(labels.picker.sessionModels(selection.map(envSlotLabel).join(' · ')))}\n`)
+  }
+
   const handleMessage = async (content: string): Promise<void> => {
     const safety = checkContentSafety(content)
     if (!safety.ok) {
@@ -194,11 +220,13 @@ export async function startRepl(options: ReplOptions): Promise<void> {
         }
         mode = cmd.mode as ChatMode
         current = null
+        await pickSessionModels()
         out.write(`${dim(labels.modeSwitched(mode))}\n`)
         break
       }
       case 'new':
         current = null
+        await pickSessionModels()
         out.write(`${dim(labels.modeSwitched(mode))}\n`)
         break
       case 'list': {

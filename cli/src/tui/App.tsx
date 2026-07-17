@@ -2,11 +2,12 @@ import { useEffect, useMemo, useReducer, useState } from 'react'
 import { Box, Static, Text, useApp, useInput, useStdout } from 'ink'
 import TextInput from 'ink-text-input'
 import type { ChatMode } from '@/lib/modes/types'
-import { loadConfig, type CliConfig } from '../config'
+import { loadConfig, readEnvSlots, type CliConfig } from '../config'
 import { formatBlockStats } from '../i18n'
 import { listSessions } from '../storage'
 import { CommandMenu } from './CommandMenu'
 import { getSuggestions } from './command-menu'
+import { ModelPicker } from './ModelPicker'
 import { SetupWizard } from './SetupWizard'
 import { WelcomeScreen } from './WelcomeScreen'
 import { balancedRows, tailForDisplay } from './text-utils'
@@ -41,11 +42,12 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
   }, [timing])
 
   const inWizard = controller.wizardRequest !== null
+  const inPicker = controller.modelPickerRequest
   const busy = controller.generating && !controller.prompt
 
   // `/` 命令菜单
   const [menuIndex, setMenuIndex] = useState(0)
-  const menuActive = !inWizard && !busy && !controller.prompt && input.startsWith('/')
+  const menuActive = !inWizard && !inPicker && !busy && !controller.prompt && input.startsWith('/')
   const suggestions = useMemo(() => {
     if (!menuActive) return []
     return getSuggestions(input, {
@@ -86,7 +88,7 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
         return
       }
     }
-    if (key.escape && !inWizard) {
+    if (key.escape && !inWizard && !inPicker) {
       controller.interrupt()
       return
     }
@@ -137,9 +139,18 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
         />
       ) : null}
 
+      {inPicker ? (
+        <ModelPicker
+          slots={readEnvSlots()}
+          mode={controller.mode}
+          labels={controller.labels}
+          onDone={selection => controller.completeModelPicker(selection)}
+        />
+      ) : null}
+
       <LiveView live={controller.live} />
 
-      {!inWizard && (
+      {!inWizard && !inPicker && (
         <>
           <Box borderStyle="round" borderColor={controller.prompt ? 'yellow' : 'gray'} paddingX={1}>
             {busy ? (

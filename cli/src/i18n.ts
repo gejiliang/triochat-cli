@@ -62,6 +62,15 @@ export interface CliLabels {
     recent: string
     loadHint: string
   }
+  picker: {
+    title: string
+    hintCompare: string
+    hintRoundtable: string
+    hintReview: string
+    footer: string
+    replAsk: string
+    sessionModels: (summary: string) => string
+  }
   wizard: {
     title: string
     stepBaseUrl: string
@@ -131,8 +140,8 @@ const ZH: CliLabels = {
   inputPlaceholder: '输入问题，/help 查看命令',
   statusHint: 'Enter 发送 · /help 命令 · Ctrl+C 两次退出',
   commandDescs: {
-    '/mode': '切换模式（开新会话）',
-    '/new': '新会话',
+    '/mode': '切换模式（开新会话，可选本场模型）',
+    '/new': '新会话（可选本场模型）',
     '/list': '列出本地会话',
     '/load': '载入历史会话',
     '/export': '导出 Markdown',
@@ -157,6 +166,15 @@ const ZH: CliLabels = {
     mode: '模式',
     recent: '最近会话',
     loadHint: '/load <序号> 载入',
+  },
+  picker: {
+    title: '本场对话模型（勾选顺序 = 角色/列顺序）',
+    hintCompare: 'compare：勾选的模型全部并行回答（1-6 个）',
+    hintRoundtable: 'roundtable：前 3 个依次担任 支持者 → 批判者 → 综合者（不足循环复用）',
+    hintReview: 'review：前 2 个担任 生成者 → 审查者（不足循环复用）',
+    footer: '空格按顺序勾选 · Enter 开始（未勾选 = 沿用当前）· Esc 沿用',
+    replAsk: '本场模型序号（逗号分隔，回车沿用当前）> ',
+    sessionModels: summary => `本场模型: ${summary}`,
   },
   wizard: {
     title: 'TrioChat 配置',
@@ -227,8 +245,8 @@ const EN: CliLabels = {
   inputPlaceholder: 'Ask anything, /help for commands',
   statusHint: 'Enter to send · /help commands · Ctrl+C twice to quit',
   commandDescs: {
-    '/mode': 'switch mode (new conversation)',
-    '/new': 'new conversation',
+    '/mode': 'switch mode (new conversation, pick session models)',
+    '/new': 'new conversation (pick session models)',
     '/list': 'list local sessions',
     '/load': 'load a saved session',
     '/export': 'export Markdown',
@@ -253,6 +271,15 @@ const EN: CliLabels = {
     mode: 'Mode',
     recent: 'Recent sessions',
     loadHint: '/load <index> to open',
+  },
+  picker: {
+    title: 'Models for this conversation (pick order = role/column order)',
+    hintCompare: 'compare: all picked models answer in parallel (1-6)',
+    hintRoundtable: 'roundtable: first 3 act as Advocate → Critic → Synthesizer (cycled if fewer)',
+    hintReview: 'review: first 2 act as Generator → Reviewer (cycled if fewer)',
+    footer: 'Space to pick in order · Enter to start (none picked = keep current) · Esc to keep',
+    replAsk: 'Model numbers for this conversation (comma separated, Enter to keep) > ',
+    sessionModels: summary => `Session models: ${summary}`,
   },
   wizard: {
     title: 'TrioChat Setup',
