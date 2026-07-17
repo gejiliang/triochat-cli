@@ -32,12 +32,19 @@ export interface CompareTurnExport {
   selectedIndex: number | null
 }
 
+export interface SoloTurnExport {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 export function exportToMarkdown(
   conversation: ConversationMeta,
   userMessage: string,
   messages: ExportMessage[],
   conclusion?: string | null,
-  compareTurns?: CompareTurnExport[]
+  compareTurns?: CompareTurnExport[],
+  participants?: string[],
+  soloHistory?: SoloTurnExport[]
 ): string {
   const modeConfig = getModeConfig(conversation.mode)
   const title = conversation.title || '对话记录'
@@ -52,6 +59,9 @@ export function exportToMarkdown(
     'tags:',
     '  - triochat',
     `  - ${conversation.mode}`,
+    ...(participants?.length
+      ? ['participants:', ...participants.map(p => `  - ${yamlQuote(p)}`)]
+      : []),
     'ai_generated: true',
     '---',
     '',
@@ -83,14 +93,36 @@ export function exportToMarkdown(
     for (const msg of messages) {
       lines.push(`### ${msg.speakerLabel}`, '', `> ${AI_GENERATED_LABEL}`, '', msg.content, '')
     }
+  } else if (conversation.mode === 'solo') {
+    let turnIndex = 0
+    for (let i = 0; i < (soloHistory?.length || 0); i++) {
+      const turn = soloHistory![i]
+      if (turn.role !== 'user') continue
+      turnIndex += 1
+      const reply = soloHistory![i + 1]
+      lines.push(`## 第 ${turnIndex} 轮`, '')
+      lines.push('### 用户提问', '', turn.content, '')
+      if (reply?.role === 'assistant') {
+        lines.push('### 回答', '', `> ${AI_GENERATED_LABEL}`, '', reply.content, '')
+      }
+    }
   } else if (conversation.mode === 'review') {
     lines.push(`## 用户提问`, '', userMessage, '')
     const gen = messages.find(m => m.phase === 'generate')
-    const rev = messages.find(m => m.phase === 'review')
+    // 多审查者依序投票（§3.3）：全部 review 阶段消息都要导出，不能只取第一个，
+    // 否则第二位及以后审查者的意见会在导出结果里悄悄丢失
+    const reviews = messages.filter(m => m.phase === 'review')
     const revise = messages.find(m => m.phase === 'revise')
 
     if (gen) lines.push('## 生成内容', '', `> ${AI_GENERATED_LABEL}`, '', gen.content, '')
-    if (rev) lines.push('## 审查意见', '', `> ${AI_GENERATED_LABEL}`, '', rev.content, '')
+    if (reviews.length === 1) {
+      lines.push('## 审查意见', '', `> ${AI_GENERATED_LABEL}`, '', reviews[0].content, '')
+    } else if (reviews.length > 1) {
+      lines.push('## 审查意见', '')
+      for (const r of reviews) {
+        lines.push(`### ${r.speakerLabel}`, '', `> ${AI_GENERATED_LABEL}`, '', r.content, '')
+      }
+    }
     if (revise) lines.push('## 修改版本', '', `> ${AI_GENERATED_LABEL}`, '', revise.content, '')
   } else {
     // roundtable

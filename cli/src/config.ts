@@ -32,8 +32,8 @@ export interface CliConfig {
   providers: CliProvider[]
   /**
    * 模型槽位 1-6 个，每个槽位可来自不同 provider。
-   * 不足 3 个循环补齐到 3（roundtable/review 需要三个角色）；
-   * compare 全部上场，roundtable 用前 3 个，review 用前 2 个。
+   * 选几个注入几个，不再循环补齐——各模式对参与者数量的要求在
+   * CLI 选择器层（ParticipantPicker）提示与约束，编排层对 1-6 个都能跑。
    */
   slots: CliSlot[]
   /** 高级：直接按 env 名注入（KIMI_API_KEY 等），优先级最高 */
@@ -54,8 +54,6 @@ const ANSWER_RANGE_PATTERN = /^\d+\s*-\s*\d+$/
 const SLOT_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const
 /** 槽位上限（LLM_MODEL_A..F） */
 export const MAX_SLOTS = SLOT_LETTERS.length
-/** 循环补齐的下限：roundtable/review 需要三个角色 */
-const MIN_SLOTS = 3
 
 // 旧的按槽位 key env（region.ts 默认 apiKeyEnv），纯 env 用户仍可使用
 const REGION_KEY_ENVS: Record<CliRegion, { label: string; apiKeyEnv: string }[]> = {
@@ -220,11 +218,9 @@ export function saveConfig(config: CliConfig): void {
   fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2) + '\n', { mode: 0o600 })
 }
 
-/** 槽位不足 3 个时循环补齐到 3（沿用「不足循环复用」语义）；≥3 个按原样使用 */
-function cycledSlots(config: CliConfig): CliSlot[] {
-  if (config.slots.length === 0) return []
-  const count = Math.max(MIN_SLOTS, Math.min(config.slots.length, MAX_SLOTS))
-  return Array.from({ length: count }, (_, i) => config.slots[i % config.slots.length])
+/** 选几个注入几个（1-6），不再循环补齐 */
+function clampedSlots(config: CliConfig): CliSlot[] {
+  return config.slots.slice(0, MAX_SLOTS)
 }
 
 function providerOf(config: CliConfig, slot: CliSlot): CliProvider | undefined {
@@ -244,7 +240,7 @@ export function applyConfigToEnv(config: CliConfig): void {
   setIfAbsent('LLM_MAX_TOKENS', config.maxTokens ? String(config.maxTokens) : undefined)
   setIfAbsent('LLM_ANSWER_RANGE', config.answerRange)
 
-  cycledSlots(config).forEach((slot, i) => {
+  clampedSlots(config).forEach((slot, i) => {
     const X = SLOT_LETTERS[i]
     setIfAbsent(`LLM_MODEL_${X}`, slot.model)
     const provider = providerOf(config, slot)
@@ -271,7 +267,7 @@ export function applyConfigToEnvForce(config: CliConfig): void {
   if (config.maxTokens) process.env.LLM_MAX_TOKENS = String(config.maxTokens)
   if (config.answerRange) process.env.LLM_ANSWER_RANGE = config.answerRange
 
-  const slots = cycledSlots(config)
+  const slots = clampedSlots(config)
   SLOT_LETTERS.forEach((X, i) => {
     const slot = slots[i]
     delete process.env[`LLM_MODEL_${X}_LABEL`]
@@ -338,17 +334,14 @@ export function readEnvSlots(): EnvSlot[] {
 
 /**
  * 会话级重排：把选中的槽位（有序，顺序 = 角色/列顺序）写回 LLM_MODEL_A..，
- * 不足 3 个循环补齐（roundtable/review 三角色语义），多余槽位 env 清除。
+ * 选几个注入几个（1-6，不再循环补齐），多余槽位 env 清除。
  * 只改 env 不写盘：影响当前进程的后续会话，重启回到配置文件。
  */
 export function applyEnvSlots(selection: EnvSlot[]): void {
   if (selection.length === 0) return
-  const cycled = Array.from(
-    { length: Math.max(MIN_SLOTS, Math.min(selection.length, MAX_SLOTS)) },
-    (_, i) => selection[i % selection.length],
-  )
+  const clamped = selection.slice(0, MAX_SLOTS)
   SLOT_LETTERS.forEach((X, i) => {
-    const slot = cycled[i]
+    const slot = clamped[i]
     const fields: [string, string | undefined][] = [
       [`LLM_MODEL_${X}`, slot?.model],
       [`LLM_MODEL_${X}_LABEL`, slot?.label],
@@ -363,32 +356,16 @@ export function applyEnvSlots(selection: EnvSlot[]): void {
 }
 
 /**
- * 用户只设了部分 LLM_MODEL_A/B/C 时，用已设的值循环补齐前三个 slot
- * （核心 region.ts 按 slot 独立覆盖，补齐在 CLI 层完成）。
- * 槽位级 _BASE_URL/_API_KEY 随模型一并复制。D-F 不参与补齐，
- * 显式设置才生效（且必须从 D 起连续，核心层遇缺口即截断）。
+ * @deprecated 不再循环补齐（选几个注入几个，见 §2）。函数保留为空操作，
+ * 只为兼容既有调用点（index.ts 启动序列），不再做任何 env 复制。
  */
 export function normalizeModelEnv(): void {
-  const padded = MODEL_SLOT_ENVS.slice(0, MIN_SLOTS)
-  const set = padded
-    .map((key, i) => (process.env[key] ? i : -1))
-    .filter(i => i >= 0)
-  if (set.length === 0) return
-  padded.forEach((key, i) => {
-    if (process.env[key]) return
-    const src = padded[set[i % set.length]]
-    process.env[key] = process.env[src]
-    for (const suffix of ['_BASE_URL', '_API_KEY']) {
-      if (!process.env[`${key}${suffix}`] && process.env[`${src}${suffix}`]) {
-        process.env[`${key}${suffix}`] = process.env[`${src}${suffix}`]
-      }
-    }
-  })
+  // no-op：isEnvConfigComplete 已只要求槽位 A 完整，无需补齐 B/C。
 }
 
 /**
- * 配置是否完整（env 注入后检查）：前三个槽位必须有模型名 + 端点 + key
- * （槽位级或全局级任一满足）；D-F 可选，但设置了就同样要求端点和 key。
+ * 配置是否完整（env 注入后检查）：槽位 A 必须有模型名 + 端点 + key
+ * （槽位级或全局级任一满足）；B-F 可选，但设置了就同样要求端点和 key。
  * 完整则直接启动，不进向导。
  */
 export function isEnvConfigComplete(): boolean {
@@ -396,7 +373,7 @@ export function isEnvConfigComplete(): boolean {
   const legacyKeyEnvs = regionKeyEnvs(region)
 
   return MODEL_SLOT_ENVS.every((key, i) => {
-    if (!process.env[key]) return i >= MIN_SLOTS
+    if (!process.env[key]) return i > 0
     const hasBase = Boolean(process.env[`${key}_BASE_URL`] || process.env.LLM_BASE_URL)
     const legacyKey = legacyKeyEnvs[i]
     const hasKey = Boolean(

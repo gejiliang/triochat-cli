@@ -37,7 +37,9 @@ function envInt(name: string, fallback: number, min: number, max: number): numbe
   return Math.min(max, Math.max(min, parsed))
 }
 
-export function isChatMode(value: unknown): value is ChatMode {
+// solo 是 CLI 独有模式（不在 CHAT_MODES 里），返回类型排除它——
+// 让 web API 侧（Prisma ChatMode 枚举也只有这三个值）拿到的窄类型天然安全。
+export function isChatMode(value: unknown): value is Exclude<ChatMode, 'solo'> {
   return typeof value === 'string' && CHAT_MODES.has(value as ChatMode)
 }
 

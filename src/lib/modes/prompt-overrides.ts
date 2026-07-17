@@ -11,6 +11,7 @@ export const PROMPT_OVERRIDE_KEYS = [
   'roundtable.synthesizer',
   'review.generator',
   'review.reviewer',
+  'solo',
 ] as const
 
 export type PromptOverrideKey = (typeof PROMPT_OVERRIDE_KEYS)[number]

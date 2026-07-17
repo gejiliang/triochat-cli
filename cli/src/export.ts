@@ -6,9 +6,15 @@ import { exportToMarkdown } from '@/lib/export'
 import type { ConversationMeta, SavedConversation } from '@/lib/session-types'
 import { expandHome, loadConfig, type CliConfig } from './config'
 
+/** SavedConversation.participants → frontmatter 用的 label 数组 */
+function participantLabels(content: SavedConversation): string[] | undefined {
+  return content.participants?.map(p => p.label)
+}
+
 export function buildMarkdown(meta: ConversationMeta, content: SavedConversation): string {
+  const participants = participantLabels(content)
   if (meta.mode === 'compare') {
-    return exportToMarkdown(meta, content.userMessage, [], null, content.compareHistory || [])
+    return exportToMarkdown(meta, content.userMessage, [], null, content.compareHistory || [], participants)
   }
   if (meta.mode === 'roundtable') {
     const messages = (content.roundtableHistory || []).map(entry => ({
@@ -22,10 +28,15 @@ export function buildMarkdown(meta: ConversationMeta, content: SavedConversation
       content.originalQuestion || content.userMessage,
       messages,
       content.conclusion ?? null,
+      undefined,
+      participants,
     )
   }
+  if (meta.mode === 'solo') {
+    return exportToMarkdown(meta, content.userMessage, [], null, undefined, participants, content.soloHistory || [])
+  }
   // review
-  return exportToMarkdown(meta, content.userMessage, content.messages || [])
+  return exportToMarkdown(meta, content.userMessage, content.messages || [], undefined, undefined, participants)
 }
 
 /**

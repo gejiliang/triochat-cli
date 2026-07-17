@@ -4,7 +4,6 @@ import { ChatMessage, ModelId, StreamUsage } from '@/types'
 import { MAX_ROUNDTABLE_ROUNDS, publicModelErrorEvent } from '@/lib/security-core'
 import { wrapUntrustedModelOutput } from '@/lib/prompt-safety'
 
-const DISCUSSION_ORDER = ['advocate', 'critic', 'synthesizer']
 const HOST_SPEAKER_ID = 'host'
 const HOST_SPEAKER_LABEL = '主持人'
 
@@ -88,12 +87,9 @@ export const roundtableOrchestrator: Orchestrator = {
       }
     }
 
-    // Run a single round: each speaker speaks once
-    for (const speakerId of DISCUSSION_ORDER) {
+    // Run a single round: each speaker speaks once, in ctx.speakers 顺序
+    for (const speaker of speakers) {
       if (signal?.aborted) return
-
-      const speaker = speakers.find(s => s.id === speakerId)
-      if (!speaker) continue
 
       const adapter = getAdapter(speaker.modelId as ModelId)
       const contextMessages = buildContextMessages({
@@ -179,7 +175,8 @@ async function* runConclusion(
   userGuidance: string | undefined,
   signal?: AbortSignal
 ): AsyncGenerator<StreamEvent> {
-  const synthesizer = speakers.find(s => s.id === 'synthesizer')
+  // 结论者 = speakers 最后一位（web 传入的三人组最后一位就是 synthesizer → 行为不变）
+  const synthesizer = speakers[speakers.length - 1]
   if (!synthesizer) return
 
   const adapter = getAdapter(synthesizer.modelId as ModelId)
@@ -208,20 +205,20 @@ async function* runConclusion(
       fullContent += chunk
       yield {
         type: 'chunk',
-        speakerId: 'synthesizer',
+        speakerId: synthesizer.id,
         speakerLabel: synthesizer.label,
         content: chunk,
         metadata: { phase: 'conclusion' },
       }
     }
   } catch {
-    yield publicModelErrorEvent('synthesizer', synthesizer.label)
+    yield publicModelErrorEvent(synthesizer.id, synthesizer.label)
     return
   }
 
   yield {
     type: 'conclusion',
-    speakerId: 'synthesizer',
+    speakerId: synthesizer.id,
     speakerLabel: synthesizer.label,
     content: fullContent,
     metadata: { phase: 'conclusion', usage, durationMs: Date.now() - startedAt },

@@ -7,11 +7,17 @@ import { formatBlockStats } from '../i18n'
 import { listSessions } from '../storage'
 import { CommandMenu } from './CommandMenu'
 import { getSuggestions } from './command-menu'
-import { ModelPicker } from './ModelPicker'
+import { ParticipantPicker } from './ParticipantPicker'
 import { SetupWizard } from './SetupWizard'
 import { WelcomeScreen } from './WelcomeScreen'
-import { balancedRows, tailForDisplay } from './text-utils'
-import { TuiController, type CompareColumn, type HistoryItem, type LiveState } from './controller'
+import { balancedRows, sliceWindow, tailForDisplay } from './text-utils'
+import {
+  TuiController,
+  type CompareBrowseState,
+  type CompareColumn,
+  type HistoryItem,
+  type LiveState,
+} from './controller'
 
 export interface AppProps {
   config: CliConfig
@@ -28,6 +34,10 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
   const [, forceRender] = useReducer((n: number) => n + 1, 0)
   const [input, setInput] = useState('')
   const [exitArmed, setExitArmed] = useState(false)
+  const { stdout } = useStdout()
+  // 放大视图帧高 = 终端行数 - 预留（列头+边框+外边距+输入框+状态栏），
+  // 必须 < 终端 rows，否则 ink 无法原地重绘（同 WelcomeScreen 的约束）
+  const zoomViewLines = Math.max(4, (stdout?.rows || 24) - ZOOM_RESERVED_ROWS)
 
   useEffect(() => controller.subscribe(forceRender), [controller])
 
@@ -68,6 +78,36 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
       setExitArmed(true)
       return
     }
+
+    // compare 浏览态键位（§6）：Tab 切 focus / Space 放大还原 / ↑↓+PgUp+PgDn
+    // 滚动 focus 列 / Esc（仅放大态）还原并排。这里截获后 return，不进入
+    // 下面的菜单/Esc-中断分支，也不会被底部 TextInput 的 useInput 重复处理
+    // （ink-text-input 自身已忽略 tab/上下箭头；空格由 handleInputChange 兜底过滤）。
+    const browse = controller.compareBrowse
+    if (browse && !inWizard && !inPicker) {
+      if (key.tab) {
+        controller.cycleCompareFocus(key.shift ? -1 : 1)
+        return
+      }
+      if (char === ' ') {
+        controller.toggleCompareZoom()
+        return
+      }
+      if (key.upArrow || key.downArrow) {
+        controller.scrollCompareFocus(key.upArrow ? -1 : 1)
+        return
+      }
+      if (key.pageUp || key.pageDown) {
+        const step = browse.zoomed ? Math.max(1, zoomViewLines - 1) : COLUMN_VIEW_LINES - 1
+        controller.scrollCompareFocus(key.pageUp ? -step : step)
+        return
+      }
+      if (key.escape && browse.zoomed) {
+        controller.restoreCompareLayout()
+        return
+      }
+    }
+
     if (menuOpen) {
       if (key.upArrow) {
         setMenuIndex(i => Math.max(0, Math.min(i, suggestions.length - 1) - 1))
@@ -114,7 +154,12 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
   }
 
   const handleInputChange = (value: string) => {
-    setInput(value)
+    // 浏览态下 Space 是「放大/还原」快捷键：ink 对同一次按键事件会把它
+    // 同时派发给这里和 TextInput 自己的 useInput（没有事件截获机制），
+    // TextInput 会把空格当成普通字符插入 value —— 立即滤掉即可让浏览
+    // 态下的数字选择框保持干净，等价于「没有进入底部输入框」。
+    const next = controller.compareBrowse ? value.replace(/ /g, '') : value
+    setInput(next)
     setMenuIndex(0)
   }
 
@@ -140,15 +185,19 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
       ) : null}
 
       {inPicker ? (
-        <ModelPicker
+        <ParticipantPicker
           slots={readEnvSlots()}
           mode={controller.mode}
           labels={controller.labels}
-          onDone={selection => controller.completeModelPicker(selection)}
+          onDone={participants => controller.completeModelPicker(participants)}
         />
       ) : null}
 
-      <LiveView live={controller.live} />
+      {controller.compareBrowse ? (
+        <CompareBrowseView browse={controller.compareBrowse} zoomViewLines={zoomViewLines} />
+      ) : (
+        <LiveView live={controller.live} />
+      )}
 
       {!inWizard && !inPicker && (
         <>
@@ -180,15 +229,17 @@ export function App({ config, mode, rounds, noSave }: AppProps) {
               <Text dimColor wrap="truncate-end">
                 {exitArmed
                   ? controller.labels.exitHint
-                  : [
-                      controller.modelSummary(),
-                      ...(controller.sessionUsage.prompt + controller.sessionUsage.completion > 0
-                        ? [controller.labels.sessionTotal(
-                            controller.sessionUsage.prompt + controller.sessionUsage.completion,
-                          )]
-                        : []),
-                      controller.labels.statusHint,
-                    ].join('  ·  ')}
+                  : controller.compareBrowse
+                    ? controller.labels.compareBrowseHint
+                    : [
+                        controller.modelSummary(),
+                        ...(controller.sessionUsage.prompt + controller.sessionUsage.completion > 0
+                          ? [controller.labels.sessionTotal(
+                              controller.sessionUsage.prompt + controller.sessionUsage.completion,
+                            )]
+                          : []),
+                        controller.labels.statusHint,
+                      ].join('  ·  ')}
               </Text>
             </Box>
           )}
@@ -359,6 +410,129 @@ function CompareColumns({
           ))}
         </Box>
       ))}
+    </Box>
+  )
+}
+
+// ─── compare 浏览态（§6） ───────────────────────────────────────
+// 全部列生成完毕、等待用户选择时：不立即把全文推进 <Static> 历史，
+// 而是给一个固定高度（窗口切片，不随内容长度变化）的并排/放大视图，
+// 键位在 App 顶层 useInput 截获（见上）。选定后由 controller 整块
+// 推入历史，这里的浏览态随之清空。
+
+/** 并排视图每列内容区固定行数（不含边框/列头） */
+const COLUMN_VIEW_LINES = 10
+/** 放大视图帧高预留：外边距(1)+边框(2)+输入框(3)+状态栏(1)+余量(1) */
+const ZOOM_RESERVED_ROWS = 8
+
+function CompareBrowseView({
+  browse,
+  zoomViewLines,
+}: {
+  browse: CompareBrowseState
+  zoomViewLines: number
+}) {
+  if (browse.zoomed && browse.focus !== null) {
+    return (
+      <CompareZoomColumn
+        column={browse.columns[browse.focus]}
+        offset={browse.offsets[browse.focus] ?? 0}
+        viewLines={zoomViewLines}
+      />
+    )
+  }
+  // compare 最多 6 列，窄终端下可能排成多行；把放大视图的预算
+  // （zoomViewLines）当总高度上限传下去，行数 > 1 时收紧每列行数，
+  // 否则「多行 × 固定 10 行」总高度可能超过终端 rows（同一约束见下）
+  return <CompareBrowseColumns browse={browse} maxTotalViewLines={zoomViewLines} />
+}
+
+function CompareBrowseColumns({
+  browse,
+  maxTotalViewLines,
+}: {
+  browse: CompareBrowseState
+  maxTotalViewLines: number
+}) {
+  const { stdout } = useStdout()
+  const width = Math.max(40, (stdout?.columns || 80) - 1)
+  const { columns, focus, offsets } = browse
+  if (columns.length === 0) return null
+  const perRowMax = Math.max(1, Math.floor(width / MIN_COLUMN_WIDTH))
+  const rows = balancedRows(columns.map((column, index) => ({ column, index })), perRowMax)
+  // 单行沿用 §6 规定的固定 10 行；多行按「放大预算 / 行数」收紧，
+  // 保证整个网格高度仍 < 终端视口（ink 原地重绘约束）
+  const viewLines = rows.length > 1 ? Math.max(3, Math.floor(maxTotalViewLines / rows.length)) : COLUMN_VIEW_LINES
+  return (
+    <Box flexDirection="column" marginTop={1} width={width}>
+      {rows.map((row, rowIndex) => (
+        <Box key={rowIndex} gap={1}>
+          {row.map(({ column, index }) => {
+            const lines = column.text ? column.text.split('\n') : []
+            const slice = sliceWindow(lines, offsets[index] ?? 0, viewLines)
+            const isFocus = focus === index
+            return (
+              <Box
+                key={column.speakerId}
+                flexDirection="column"
+                flexBasis={0}
+                flexGrow={1}
+                height={viewLines + 2}
+                overflowY="hidden"
+                borderStyle="round"
+                borderColor={isFocus ? 'cyan' : column.error ? 'red' : column.color}
+                paddingX={1}
+              >
+                <Text bold color={column.color}>
+                  [{index + 1}] {column.label}
+                  {slice.total > 0 ? <Text dimColor>{` (${slice.progress})`}</Text> : null}
+                  {column.stats ? <Text dimColor>{formatBlockStats(column.stats)}</Text> : null}
+                </Text>
+                {column.error ? (
+                  <Text color="red" wrap="wrap">✖ {column.error}</Text>
+                ) : (
+                  <Text wrap="wrap">{slice.lines.join('\n') || ' '}</Text>
+                )}
+              </Box>
+            )
+          })}
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
+function CompareZoomColumn({
+  column,
+  offset,
+  viewLines,
+}: {
+  column: CompareColumn
+  offset: number
+  viewLines: number
+}) {
+  const lines = column.text ? column.text.split('\n') : []
+  const slice = sliceWindow(lines, offset, viewLines)
+  return (
+    <Box
+      flexDirection="column"
+      marginTop={1}
+      height={viewLines + 2}
+      overflowY="hidden"
+      borderStyle="round"
+      borderColor={column.error ? 'red' : column.color}
+      paddingX={1}
+    >
+      <Text bold color={column.color}>
+        {column.label}
+        {slice.total > 0 ? <Text dimColor>{`  (${slice.progress})`}</Text> : null}
+        {column.stats ? <Text dimColor>{formatBlockStats(column.stats)}</Text> : null}
+      </Text>
+      {column.error ? (
+        <Text color="red" wrap="wrap">✖ {column.error}</Text>
+      ) : (
+        <Text wrap="wrap">{slice.lines.join('\n') || ' '}</Text>
+      )}
     </Box>
   )
 }

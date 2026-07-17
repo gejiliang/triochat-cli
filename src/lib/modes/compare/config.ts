@@ -18,6 +18,15 @@ export function getCompareSystemPrompt(): string {
 /** @deprecated Use getCompareSystemPrompt() for runtime answer-range config */
 export const COMPARE_SYSTEM_PROMPT = getCompareSystemPrompt()
 
+/**
+ * 参与者带自定义角色时的轻指令：只补篇幅与语言约束，不强加 compare 默认
+ * 的编号列表格式要求（角色扮演优先，格式让位）。供 CLI participants.ts
+ * 在「基座 = persona.systemPrompt」之上拼接使用。
+ */
+export function getCompareParticipantDirective(): string {
+  return `${answerLengthDirective()}。使用与用户相同的语言回答，不要提及自己是哪个模型或AI。`
+}
+
 export function getCompareModeConfig(): ModeConfig {
   const models = getRegionModels()
   const labels = getRegionLabels()

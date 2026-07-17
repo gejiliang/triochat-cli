@@ -1,6 +1,7 @@
 // CLI 入口。职责：解析参数 → 加载/引导配置 → 注入 env → 动态加载业务代码。
 // 严禁在此静态 import ../src 核心模块（security-core 的常量在模块加载时读 env）。
 import { parseArgs } from 'node:util'
+import type { ChatMode } from '@/lib/modes/types'
 import { setColorEnabled } from './ansi'
 import {
   applyConfigToEnv,
@@ -27,7 +28,8 @@ const HELP = `triochat v${VERSION} — 三人行 TrioChat 多模型 AI 对话 CL
 用法:
   triochat                          进入交互式 TUI
   triochat "问题"                    一次性提问（默认 compare 模式）
-  triochat -m roundtable "问题"      指定模式（compare | roundtable | review）
+  triochat -m roundtable "问题"      指定模式（compare | roundtable | review | solo）
+  triochat -m solo --persona socrates "问题"  单聊模式，指定角色
   echo "问题" | triochat -m review   从 stdin 读入
   triochat config                   查看当前配置（key 打码）
   triochat config --init            重新运行配置向导
@@ -35,7 +37,8 @@ const HELP = `triochat v${VERSION} — 三人行 TrioChat 多模型 AI 对话 CL
   triochat prompts --init           生成默认 prompt 文件供修改（~/.triochat/prompts/）
 
 选项:
-  -m, --mode <mode>    模式: compare | roundtable | review（默认 compare）
+  -m, --mode <mode>    模式: compare | roundtable | review | solo（默认 compare）
+      --persona <id或名>  角色（仅 solo one-shot 生效，如 socrates / 苏格拉底）
       --rounds <n>     roundtable 轮数 1-3（默认 3）
       --json           以 NDJSON 输出原始事件流（配合管道）
       --export [路径]  结束后导出 Markdown
@@ -49,7 +52,9 @@ const HELP = `triochat v${VERSION} — 三人行 TrioChat 多模型 AI 对话 CL
 配置任意 OpenAI 兼容端点（one-api / new-api / SiliconFlow / OpenRouter / ollama ...）。
 配置文件: ~/.triochat/config.json（TRIOCHAT_HOME 可覆盖目录）
 环境变量优先于配置文件: LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_A..F / LLM_MAX_TOKENS
-模型槽位最多 6 个：compare 全部上场，roundtable 用前 3 个，review 用前 2 个
+模型槽位最多 6 个，选几个用几个：compare 全部并行、roundtable 依次担任圆桌角色、
+review 首位生成+其余审查、solo 只用第一个。TUI 内 /new /mode 可选角色（内置 10 位历史智者
+或自定义），review 多个审查者投票决定是否自动修订
 自定义 prompt: ~/.triochat/prompts/*.md 或 LLM_PROMPT_* 环境变量（见 triochat prompts）
 启动前配置完整（配置文件或环境变量）则不会进入向导`
 
@@ -57,6 +62,7 @@ async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     options: {
       mode: { type: 'string', short: 'm' },
+      persona: { type: 'string' },
       rounds: { type: 'string' },
       json: { type: 'boolean', default: false },
       export: { type: 'string' },
@@ -139,10 +145,11 @@ async function main(): Promise<number> {
     config = { ...config, language: values.lang }
   }
 
-  // 校验参数
+  // 校验参数（env 已注入，此处才能动态 import 核心模块）
   const mode = values.mode || 'compare'
-  if (mode !== 'compare' && mode !== 'roundtable' && mode !== 'review') {
-    process.stderr.write(`无效模式: ${mode}（可选 compare | roundtable | review）\n`)
+  const { CLI_MODES } = await import('@/lib/modes/registry')
+  if (!CLI_MODES.includes(mode as ChatMode)) {
+    process.stderr.write(`无效模式: ${mode}（可选 ${CLI_MODES.join(' | ')}）\n`)
     return 1
   }
   const rounds = values.rounds ? Number.parseInt(values.rounds, 10) : 3
@@ -164,13 +171,14 @@ async function main(): Promise<number> {
   const { runApp } = await import('./app')
   return runApp({
     config,
-    mode,
+    mode: mode as ChatMode,
     question,
     rounds,
     json: values.json,
     noSave: values['no-save'],
     exportPath: values.export,
     plain: values.plain,
+    persona: values.persona,
   })
 }
 
@@ -192,7 +200,7 @@ async function runPromptsCommand(init: boolean): Promise<number> {
     normalizeModelEnv()
     for (const key of PROMPT_KEYS) delete process.env[promptEnvName(key)]
     const { getModeConfig } = await import('@/lib/modes/registry')
-    const speakerPrompt = (mode: 'compare' | 'roundtable' | 'review', speakerId?: string): string => {
+    const speakerPrompt = (mode: 'compare' | 'roundtable' | 'review' | 'solo', speakerId?: string): string => {
       const speakers = getModeConfig(mode).speakers
       const speaker = speakerId ? speakers.find(s => s.id === speakerId) : speakers[0]
       return speaker?.systemPrompt || ''
@@ -204,6 +212,7 @@ async function runPromptsCommand(init: boolean): Promise<number> {
       'roundtable.synthesizer': speakerPrompt('roundtable', 'synthesizer'),
       'review.generator': speakerPrompt('review', 'generator'),
       'review.reviewer': speakerPrompt('review', 'reviewer'),
+      solo: speakerPrompt('solo'),
     })
     for (const file of written) process.stdout.write(`+ ${file}\n`)
     process.stdout.write(

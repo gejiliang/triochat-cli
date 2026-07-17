@@ -1,16 +1,25 @@
-import { Orchestrator, OrchestratorContext, StreamEvent } from '../types'
+import { Orchestrator, OrchestratorContext, SpeakerConfig, StreamEvent } from '../types'
 import { getAdapter } from '@/lib/llm/providers'
 import { ChatMessage, ModelId, StreamUsage } from '@/types'
 import { REVISE_PROMPT } from './config'
 import { publicModelErrorEvent } from '@/lib/security-core'
 import { wrapUntrustedModelOutput, wrapUntrustedReviewInput } from '@/lib/prompt-safety'
 
+/** 从审查内容中提取投票裁决；提取失败按 unknown 处理（计票时保守计入 revise） */
+const VERDICT_REGEX = /VERDICT:\s*(APPROVE|REVISE)/i
+
+function extractVerdict(content: string): 'approve' | 'revise' | 'unknown' {
+  const match = content.match(VERDICT_REGEX)
+  if (!match) return 'unknown'
+  return match[1].toUpperCase() === 'APPROVE' ? 'approve' : 'revise'
+}
+
 export const reviewOrchestrator: Orchestrator = {
   async *run(ctx: OrchestratorContext): AsyncGenerator<StreamEvent> {
     const { messages, speakers, signal, options } = ctx
     const generator = speakers.find(s => s.id === 'generator')
-    const reviewer = speakers.find(s => s.id === 'reviewer')
-    if (!generator || !reviewer) return
+    const reviewers = speakers.filter(s => s.id !== 'generator')
+    if (!generator || reviewers.length === 0) return
 
     const isRevise = options?.revise === true
     const priorGenerated = options?.generatorOutput as string | undefined
@@ -19,19 +28,41 @@ export const reviewOrchestrator: Orchestrator = {
     if (isRevise && priorGenerated && priorReview) {
       // Phase: revise — generator rewrites based on review
       yield* runRevise(generator, messages, priorGenerated, priorReview, signal)
-    } else {
-      // Phase 1: generate
-      const generatedContent = yield* runGenerate(generator, messages, signal)
-      if (!generatedContent || signal?.aborted) return
+      return
+    }
 
-      // Phase 2: review
-      yield* runReview(reviewer, messages, generatedContent, signal)
+    // Phase 1: generate
+    const generatedContent = yield* runGenerate(generator, messages, signal)
+    if (!generatedContent || signal?.aborted) return
+
+    // Phase 2: review — 依序串行跑每个 reviewer，逐个统计裁决票数
+    let approve = 0
+    let revise = 0
+    for (const reviewer of reviewers) {
+      if (signal?.aborted) return
+      const verdict = yield* runReview(reviewer, messages, generatedContent, signal)
+      if (verdict === null) return // 中断或出错，已发出对应事件（或静默中断）
+      if (verdict === 'approve') approve++
+      else revise++ // unknown 保守计入 revise
+    }
+
+    yield {
+      type: 'phase-done',
+      speakerId: '',
+      speakerLabel: '',
+      content: '',
+      metadata: {
+        phase: 'review-vote',
+        approve,
+        revise,
+        decision: revise >= approve ? 'revise' : 'approve',
+      },
     }
   },
 }
 
 async function* runGenerate(
-  speaker: { id: string; label: string; modelId: string; systemPrompt: string },
+  speaker: SpeakerConfig,
   messages: ChatMessage[],
   signal?: AbortSignal
 ): AsyncGenerator<StreamEvent, string | null> {
@@ -69,11 +100,11 @@ async function* runGenerate(
 }
 
 async function* runReview(
-  speaker: { id: string; label: string; modelId: string; systemPrompt: string },
+  speaker: SpeakerConfig,
   originalMessages: ChatMessage[],
   generatedContent: string,
   signal?: AbortSignal
-): AsyncGenerator<StreamEvent> {
+): AsyncGenerator<StreamEvent, 'approve' | 'revise' | 'unknown' | null> {
   const adapter = getAdapter(speaker.modelId as ModelId)
 
   const reviewMessages: ChatMessage[] = [
@@ -89,7 +120,7 @@ async function* runReview(
   const startedAt = Date.now()
   try {
     for await (const chunk of adapter.stream(reviewMessages, speaker.systemPrompt, signal, u => { usage = u })) {
-      if (signal?.aborted) return
+      if (signal?.aborted) return null
       fullContent += chunk
       yield {
         type: 'chunk',
@@ -101,20 +132,24 @@ async function* runReview(
     }
   } catch {
     yield publicModelErrorEvent(speaker.id, speaker.label, { phase: 'review' })
-    return
+    return null
   }
+
+  const verdict = extractVerdict(fullContent)
 
   yield {
     type: 'speaker-done',
     speakerId: speaker.id,
     speakerLabel: speaker.label,
     content: fullContent,
-    metadata: { phase: 'review', usage, durationMs: Date.now() - startedAt },
+    metadata: { phase: 'review', usage, durationMs: Date.now() - startedAt, verdict },
   }
+
+  return verdict
 }
 
 async function* runRevise(
-  speaker: { id: string; label: string; modelId: string; systemPrompt: string },
+  speaker: SpeakerConfig,
   originalMessages: ChatMessage[],
   generatorOutput: string,
   reviewerOutput: string,

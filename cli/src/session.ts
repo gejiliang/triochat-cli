@@ -5,7 +5,7 @@ import type { SpeakerConfig, StreamEvent } from '@/lib/modes/types'
 import { getModeConfig, getOrchestrator } from '@/lib/modes/registry'
 import { getRegionModels } from '@/lib/region'
 import type { DiscussionEntry } from '@/lib/modes/roundtable/orchestrator'
-import type { SavedCompareTurn, SavedConversation } from '@/lib/session-types'
+import type { SavedCompareTurn, SavedConversation, SoloMessage } from '@/lib/session-types'
 import { createCompareRenderer, createSequentialRenderer, type Renderer } from './render'
 import type { CliLabels } from './i18n'
 
@@ -28,7 +28,8 @@ export interface SessionIO {
   /**
    * 增量落盘回调：sequential 模式（roundtable/review）每个发言者完成后
    * 携带当前累积内容调用，消费方应立即写盘 —— 中断/崩溃时最后一次快照
-   * 即已完成部分。compare 保持 turn 粒度（未完成 turn 没有合法存储结构）。
+   * 即已完成部分。compare 保持 turn 粒度（未完成 turn 没有合法存储结构）；
+   * solo 只有一个 speaker，同样在 turn 粒度调用一次（见 runSoloTurn）。
    */
   onProgress?: (content: SavedConversation) => void
 }
@@ -66,14 +67,15 @@ export async function runRoundtable(
   question: string,
   totalRounds: number,
   io: SessionIO,
+  speakers?: SpeakerConfig[],
 ): Promise<RoundtableResult> {
-  const config = getModeConfig('roundtable')
+  const activeSpeakers = speakers ?? getModeConfig('roundtable').speakers
   const orchestrator = getOrchestrator('roundtable')!
   const history: DiscussionEntry[] = []
   const guidances: { round: number; content: string }[] = []
   const messages: ChatMessage[] = [{ role: 'user', content: question }]
 
-  const renderer = rendererFor(io, 'sequential', config.speakers)
+  const renderer = rendererFor(io, 'sequential', activeSpeakers)
 
   let conclusion: string | null = null
   let userGuidance: string | undefined
@@ -96,7 +98,7 @@ export async function runRoundtable(
     await consume(
       orchestrator.run({
         messages,
-        speakers: config.speakers,
+        speakers: activeSpeakers,
         signal: io.signal,
         options: {
           round,
@@ -133,7 +135,7 @@ export async function runRoundtable(
     await consume(
       orchestrator.run({
         messages,
-        speakers: config.speakers,
+        speakers: activeSpeakers,
         signal: io.signal,
         options: {
           conclude: true,
@@ -184,16 +186,17 @@ export async function runCompareTurn(
   history: SavedCompareTurn[],
   question: string,
   io: SessionIO,
+  speakers?: SpeakerConfig[],
 ): Promise<SavedCompareTurn> {
-  const config = getModeConfig('compare')
+  const activeSpeakers = speakers ?? getModeConfig('compare').speakers
   const orchestrator = getOrchestrator('compare')!
   const messages = buildCompareContext(history, question)
 
-  const renderer = rendererFor(io, 'compare', config.speakers)
+  const renderer = rendererFor(io, 'compare', activeSpeakers)
 
-  const contents = new Map<string, string>(config.speakers.map(s => [s.id, '']))
+  const contents = new Map<string, string>(activeSpeakers.map(s => [s.id, '']))
   await consume(
-    orchestrator.run({ messages, speakers: config.speakers, signal: io.signal }),
+    orchestrator.run({ messages, speakers: activeSpeakers, signal: io.signal }),
     renderer,
     event => {
       if (event.type === 'chunk') {
@@ -203,7 +206,7 @@ export async function runCompareTurn(
   )
   renderer.finish()
 
-  const responses = config.speakers.map(s => ({
+  const responses = activeSpeakers.map(s => ({
     speakerId: s.id,
     speakerLabel: s.label,
     content: contents.get(s.id) || '',
@@ -230,21 +233,46 @@ export async function runCompareTurn(
 export interface ReviewResult {
   messages: NonNullable<SavedConversation['messages']>
   generatorOutput: string
+  /** 全部审查者意见拼接（含各自署名与 verdict），供 /revise 手动重触发复用 */
   reviewerOutput: string
+  /** 投票统计（review-vote phase-done 事件），单审查者兼容旧行为同样有效 */
+  approve?: number
+  revise?: number
+  /** revise 票 ≥ approve 票则为 revise（平票从严）；decision === 'revise' 时本函数已自动跑完修订 */
+  decision?: 'approve' | 'revise'
 }
 
-export async function runReview(question: string, io: SessionIO): Promise<ReviewResult> {
-  const config = getModeConfig('review')
+/** 单个审查者的一条意见（拼接 reviewerOutput 用） */
+interface ReviewerEntry {
+  label: string
+  verdict: string
+  content: string
+}
+
+/** 拼接全部审查者意见：【署名｜VERDICT】+ 正文，供修订输入与 /revise 手动重触发复用 */
+function joinReviewerOutput(entries: ReviewerEntry[]): string {
+  return entries.map(r => `【${r.label}｜${r.verdict.toUpperCase()}】\n${r.content}`).join('\n\n')
+}
+
+export async function runReview(question: string, io: SessionIO, speakers?: SpeakerConfig[]): Promise<ReviewResult> {
+  const activeSpeakers = speakers ?? getModeConfig('review').speakers
   const orchestrator = getOrchestrator('review')!
   const chatMessages: ChatMessage[] = [{ role: 'user', content: question }]
 
-  const renderer = rendererFor(io, 'sequential', config.speakers)
+  const renderer = rendererFor(io, 'sequential', activeSpeakers)
 
   const result: ReviewResult = { messages: [], generatorOutput: '', reviewerOutput: '' }
+  const reviewerEntries: ReviewerEntry[] = []
   await consume(
-    orchestrator.run({ messages: chatMessages, speakers: config.speakers, signal: io.signal }),
+    orchestrator.run({ messages: chatMessages, speakers: activeSpeakers, signal: io.signal }),
     renderer,
     event => {
+      if (event.type === 'phase-done' && event.metadata?.phase === 'review-vote') {
+        result.approve = event.metadata.approve
+        result.revise = event.metadata.revise
+        result.decision = event.metadata.decision
+        return
+      }
       if (event.type !== 'speaker-done') return
       const phase = event.metadata?.phase
       result.messages.push({
@@ -254,12 +282,28 @@ export async function runReview(question: string, io: SessionIO): Promise<Review
         ...(phase ? { phase } : {}),
       })
       if (phase === 'generate') result.generatorOutput = event.content
-      if (phase === 'review') result.reviewerOutput = event.content
+      if (phase === 'review') {
+        reviewerEntries.push({
+          label: event.speakerLabel,
+          verdict: event.metadata?.verdict || 'unknown',
+          content: event.content,
+        })
+      }
       // 每个阶段完成即快照落盘（生成→审查，中断时已完成阶段不丢）
       io.onProgress?.({ userMessage: question, mode: 'review', messages: result.messages })
     },
   )
+  result.reviewerOutput = joinReviewerOutput(reviewerEntries)
   renderer.finish()
+
+  // 多数 REVISE 时自动进入修订（合并原 one-shot 的自动修订逻辑）：
+  // 修订输入用拼接后的全部审查者意见，而非仅最后一位
+  if (result.decision === 'revise' && result.generatorOutput && result.reviewerOutput && !io.signal?.aborted) {
+    const revised = await runRevise(question, result.generatorOutput, result.reviewerOutput, io, activeSpeakers)
+    result.messages = [...result.messages, ...revised]
+    io.onProgress?.({ userMessage: question, mode: 'review', messages: result.messages })
+  }
+
   return result
 }
 
@@ -268,17 +312,18 @@ export async function runRevise(
   generatorOutput: string,
   reviewerOutput: string,
   io: SessionIO,
+  speakers?: SpeakerConfig[],
 ): Promise<NonNullable<SavedConversation['messages']>> {
-  const config = getModeConfig('review')
+  const activeSpeakers = speakers ?? getModeConfig('review').speakers
   const orchestrator = getOrchestrator('review')!
 
-  const renderer = rendererFor(io, 'sequential', config.speakers)
+  const renderer = rendererFor(io, 'sequential', activeSpeakers)
 
   const revised: NonNullable<SavedConversation['messages']> = []
   await consume(
     orchestrator.run({
       messages: [{ role: 'user', content: question }],
-      speakers: config.speakers,
+      speakers: activeSpeakers,
       signal: io.signal,
       options: { revise: true, generatorOutput, reviewerOutput },
     }),
@@ -296,4 +341,52 @@ export async function runRevise(
   )
   renderer.finish()
   return revised
+}
+
+// ─── Solo ───────────────────────────────────────────────────────
+
+export interface SoloTurnResult {
+  content: string
+  aborted: boolean
+}
+
+/**
+ * solo 单聊一轮：把完整历史（full-history 上下文）+ 本轮问题交给唯一
+ * speaker 流式回答。增量落盘只在 turn 粒度调用一次（solo 只有一个
+ * speaker，不像 roundtable/review 需要逐 speaker 落盘）。
+ */
+export async function runSoloTurn(
+  history: SoloMessage[],
+  question: string,
+  io: SessionIO,
+  speaker?: SpeakerConfig,
+): Promise<SoloTurnResult> {
+  const activeSpeaker = speaker ?? getModeConfig('solo').speakers[0]
+  const orchestrator = getOrchestrator('solo')!
+  const messages: ChatMessage[] = [
+    ...history.map(h => ({ role: h.role, content: h.content }) as ChatMessage),
+    { role: 'user', content: question },
+  ]
+
+  const renderer = rendererFor(io, 'sequential', [activeSpeaker])
+
+  let content = ''
+  await consume(
+    orchestrator.run({ messages, speakers: [activeSpeaker], signal: io.signal }),
+    renderer,
+    event => {
+      if (event.type === 'chunk') content += event.content
+    },
+  )
+  renderer.finish()
+
+  const aborted = Boolean(io.signal?.aborted)
+  const newHistory: SoloMessage[] = [
+    ...history,
+    { role: 'user', content: question },
+    { role: 'assistant', content },
+  ]
+  io.onProgress?.({ userMessage: question, mode: 'solo', soloHistory: newHistory })
+
+  return { content, aborted }
 }

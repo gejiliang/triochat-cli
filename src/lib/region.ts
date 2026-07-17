@@ -117,20 +117,30 @@ function withEnvOverride(config: RegionModelConfig, index: number): RegionModelC
 }
 
 export function getRegionModels(): RegionModelConfig[] {
-  const models = REGION_MODELS[getRegion()].map(withEnvOverride)
-  // Extra slots d-f exist only via env and must be contiguous (a gap ends the list)
-  for (let i = models.length; i < MAX_MODEL_SLOTS; i++) {
+  const base = REGION_MODELS[getRegion()]
+  // 显式槽位管理：任一 LLM_MODEL_* 被设置时（CLI/自托管在管理阵容），
+  // 阵容完全由 env 决定 —— 从 A 起连续截断，未设置的槽位不回落区域默认
+  //（"选几个就几个"）。全部未设置时（Web 默认部署）返回区域默认三模型。
+  if (!MODEL_SLOT_ENVS.some(name => process.env[name])) {
+    return base.map(withEnvOverride)
+  }
+  const models: RegionModelConfig[] = []
+  for (let i = 0; i < MAX_MODEL_SLOTS; i++) {
     const envName = MODEL_SLOT_ENVS[i]
     const providerModel = process.env[envName]
     if (!providerModel) break
-    models.push({
-      id: SLOT_IDS[i],
-      label: process.env[`${envName}_LABEL`] || providerModel.split('/').pop() || providerModel,
-      providerModel,
-      apiKeyEnv: `${envName}_API_KEY`,
-      ...(process.env[`${envName}_BASE_URL`] ? { baseUrlEnv: `${envName}_BASE_URL` } : {}),
-      color: EXTRA_SLOT_COLORS[(i - 3) % EXTRA_SLOT_COLORS.length],
-    })
+    if (i < base.length) {
+      models.push(withEnvOverride(base[i], i))
+    } else {
+      models.push({
+        id: SLOT_IDS[i],
+        label: process.env[`${envName}_LABEL`] || providerModel.split('/').pop() || providerModel,
+        providerModel,
+        apiKeyEnv: `${envName}_API_KEY`,
+        ...(process.env[`${envName}_BASE_URL`] ? { baseUrlEnv: `${envName}_BASE_URL` } : {}),
+        color: EXTRA_SLOT_COLORS[(i - 3) % EXTRA_SLOT_COLORS.length],
+      })
+    }
   }
   return models
 }

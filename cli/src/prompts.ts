@@ -15,6 +15,7 @@ export const PROMPT_KEYS = [
   'roundtable.synthesizer',
   'review.generator',
   'review.reviewer',
+  'solo',
 ] as const
 
 export type PromptKey = (typeof PROMPT_KEYS)[number]

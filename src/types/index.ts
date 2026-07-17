@@ -1,4 +1,4 @@
-export type ChatMode = 'compare' | 'roundtable' | 'review'
+export type ChatMode = 'compare' | 'roundtable' | 'review' | 'solo'
 export type MessageRole = 'user' | 'assistant'
 /** Model slot IDs (region-neutral). Actual model resolved at runtime via region config. Slots d-f exist only when LLM_MODEL_D/E/F envs are set. */
 export type ModelSlotId = 'model-a' | 'model-b' | 'model-c' | 'model-d' | 'model-e' | 'model-f'

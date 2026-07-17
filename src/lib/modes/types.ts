@@ -1,6 +1,6 @@
 import { ChatMessage, StreamUsage } from '@/types'
 
-export type ChatMode = 'compare' | 'roundtable' | 'review'
+export type ChatMode = 'compare' | 'roundtable' | 'review' | 'solo'
 
 export interface SpeakerConfig {
   id: string
@@ -48,6 +48,14 @@ export interface StreamEvent {
     usage?: StreamUsage
     /** Wall-clock duration of this speaker's generation in ms (on speaker-done/conclusion) */
     durationMs?: number
+    /** review 模式单个 reviewer 的裁决（speaker-done，正则提取失败为 unknown） */
+    verdict?: 'approve' | 'revise' | 'unknown'
+    /** review 投票统计：APPROVE 票数（phase-done, phase: 'review-vote'） */
+    approve?: number
+    /** review 投票统计：REVISE 票数，unknown 计入 revise（phase-done, phase: 'review-vote'） */
+    revise?: number
+    /** review 投票结果：revise 票 ≥ approve 票则为 revise（平票从严） */
+    decision?: 'approve' | 'revise'
   }
   error?: {
     code: 'timeout' | 'rate_limit' | 'network' | 'unknown' | 'model_unavailable' | 'content_blocked'

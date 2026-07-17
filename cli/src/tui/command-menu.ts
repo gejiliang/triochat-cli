@@ -43,7 +43,7 @@ export interface SuggestionContext {
   descriptions: Record<string, string>
 }
 
-const MODE_ARGS = ['compare', 'roundtable', 'review']
+const MODE_ARGS = ['compare', 'roundtable', 'review', 'solo']
 const LANG_ARGS = ['zh', 'en']
 
 /**

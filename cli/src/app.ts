@@ -1,12 +1,15 @@
 // 主流程分发：REPL 或 one-shot。
 // 本模块（及其依赖的核心模块）必须经 index.ts 完成 env 注入后动态 import。
-import type { ChatMode } from '@/lib/modes/types'
+import type { ChatMode, SpeakerConfig } from '@/lib/modes/types'
+import { getModeConfig } from '@/lib/modes/registry'
 import { checkContentSafety } from '@/lib/security-core'
 import { yellow } from './ansi'
-import { isEnvConfigComplete, type CliConfig } from './config'
+import { isEnvConfigComplete, readEnvSlots, type CliConfig } from './config'
 import { autoExportSession, exportSessionToFile } from './export'
 import { getLabels } from './i18n'
-import { runCompareTurn, runReview, runRevise, runRoundtable, type SessionIO } from './session'
+import { listPersonas } from './personas'
+import { buildSpeakers, participantsFromSelection, participantsSummary, type ParticipantRecord } from './participants'
+import { runCompareTurn, runReview, runRoundtable, runSoloTurn, type SessionIO } from './session'
 import { newConversationMeta, saveSession } from './storage'
 import { startRepl } from './repl'
 import type { SavedConversation } from '@/lib/session-types'
@@ -21,6 +24,8 @@ export interface AppOptions {
   exportPath?: string
   /** 用旧版 readline REPL 代替 TUI */
   plain?: boolean
+  /** --persona <id或名>：solo one-shot 场景下第一个参与者的角色（其余组合场景不支持，见 README） */
+  persona?: string
 }
 
 export async function runApp(options: AppOptions): Promise<number> {
@@ -69,7 +74,26 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
   }
 
   const meta = newConversationMeta(options.mode, question)
-  let content: SavedConversation = { userMessage: question, mode: options.mode }
+
+  // --persona 只对 solo one-shot 生效（单模型场景的第一个参与者；其余组合
+  // 场景 one-shot 不支持角色，见 README，用 TUI 配置）
+  let speakers: SpeakerConfig[] | undefined
+  let participants: ParticipantRecord[] | undefined
+  if (options.mode === 'solo' && options.persona) {
+    const persona = listPersonas().find(p => p.id === options.persona || p.name === options.persona)
+    const slot = readEnvSlots()[0]
+    if (persona && slot) {
+      const selection = [{ slot, persona }]
+      speakers = buildSpeakers('solo', selection)
+      participants = participantsFromSelection(selection)
+    }
+  }
+
+  let content: SavedConversation = {
+    userMessage: question,
+    mode: options.mode,
+    participants: participants ?? participantsSummary(speakers ?? getModeConfig(options.mode).speakers),
+  }
 
   const io: SessionIO = {
     promptUser: null,
@@ -82,7 +106,8 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
       ? {}
       : {
           onProgress: (snapshot: SavedConversation) => {
-            content = snapshot
+            // session.ts 的快照不携带 participants（CLI 层专属元数据），合并回去
+            content = { ...snapshot, participants: content.participants }
             try {
               saveSession(meta, content)
               autoExportSession(options.config, meta, content)
@@ -94,18 +119,23 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
   }
 
   if (options.mode === 'compare') {
-    const turn = await runCompareTurn([], question, io)
+    const turn = await runCompareTurn([], question, io, speakers)
     content.compareHistory = [turn]
   } else if (options.mode === 'roundtable') {
-    const result = await runRoundtable(question, options.rounds, io)
-    content = result.content
+    const result = await runRoundtable(question, options.rounds, io, speakers)
+    content = { ...result.content, participants: content.participants }
+  } else if (options.mode === 'solo') {
+    const result = await runSoloTurn([], question, io, speakers?.[0])
+    content.soloHistory = [
+      { role: 'user', content: question },
+      { role: 'assistant', content: result.content },
+    ]
   } else {
-    // review one-shot：generate → review → revise 完整流水线
-    const result = await runReview(question, io)
+    // review one-shot：generate → review →（多数 REVISE 时自动修订，见 runReview）
+    const result = await runReview(question, io, speakers)
     content.messages = result.messages
-    if (result.generatorOutput && result.reviewerOutput) {
-      const revised = await runRevise(question, result.generatorOutput, result.reviewerOutput, io)
-      content.messages = [...content.messages, ...revised]
+    if (result.decision) {
+      process.stderr.write(`${labels.reviewVote(result.approve ?? 0, result.revise ?? 0, result.decision)}\n`)
     }
   }
 
