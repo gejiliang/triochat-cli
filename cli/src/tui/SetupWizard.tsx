@@ -167,6 +167,8 @@ export function SetupWizard({ existing, modelsOnly = false, onDone, onCancel }: 
         apiKeys: existing?.apiKeys || {},
         ...(existing?.baseUrls ? { baseUrls: existing.baseUrls } : {}),
         ...(existing?.exportDir ? { exportDir: existing.exportDir } : {}),
+        ...(existing?.autoExport !== undefined ? { autoExport: existing.autoExport } : {}),
+        ...(existing?.autoExportDir ? { autoExportDir: existing.autoExportDir } : {}),
         ...(existing?.answerRange ? { answerRange: existing.answerRange } : {}),
       }
       saveConfig(config)

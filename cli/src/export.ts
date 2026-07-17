@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { exportToMarkdown } from '@/lib/export'
 import type { ConversationMeta, SavedConversation } from '@/lib/session-types'
-import { expandHome, loadConfig } from './config'
+import { expandHome, loadConfig, type CliConfig } from './config'
 
 export function buildMarkdown(meta: ConversationMeta, content: SavedConversation): string {
   if (meta.mode === 'compare') {
@@ -47,10 +47,14 @@ export function resolveExportDir(): string {
   return process.cwd()
 }
 
-export function defaultExportPath(meta: ConversationMeta): string {
+function exportFileSlug(meta: ConversationMeta): string {
   const date = new Date(meta.createdAt).toISOString().slice(0, 10)
   const title = (meta.title || 'untitled').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40)
-  return path.join(resolveExportDir(), `triochat-${title}-${date}.md`)
+  return `triochat-${title}-${date}`
+}
+
+export function defaultExportPath(meta: ConversationMeta): string {
+  return path.join(resolveExportDir(), `${exportFileSlug(meta)}.md`)
 }
 
 export function exportSessionToFile(
@@ -59,6 +63,27 @@ export function exportSessionToFile(
   targetPath?: string,
 ): string {
   const file = targetPath ? path.resolve(expandHome(targetPath)) : defaultExportPath(meta)
+  fs.writeFileSync(file, buildMarkdown(meta, content), 'utf-8')
+  return file
+}
+
+export const DEFAULT_AUTO_EXPORT_DIR = '~/Documents/TrioChat'
+
+/**
+ * 自动导出：会话每次更新时把 Markdown 覆写到 autoExportDir（文件名带会话 id，
+ * 稳定覆写、不同会话不互撞）。autoExport 缺省视为开启，false 时返回 null。
+ * 目录不可创建/写入失败时抛错，由调用方提示 —— 自动路径不得打断会话，
+ * 调用方须自行 catch。
+ */
+export function autoExportSession(
+  config: Pick<CliConfig, 'autoExport' | 'autoExportDir'> | null,
+  meta: ConversationMeta,
+  content: SavedConversation,
+): string | null {
+  if (config?.autoExport === false) return null
+  const dir = path.resolve(expandHome(config?.autoExportDir || DEFAULT_AUTO_EXPORT_DIR))
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, `${exportFileSlug(meta)}-${meta.id}.md`)
   fs.writeFileSync(file, buildMarkdown(meta, content), 'utf-8')
   return file
 }

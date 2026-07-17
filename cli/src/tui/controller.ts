@@ -7,7 +7,7 @@ import { getRegionModels } from '@/lib/region'
 import type { ConversationMeta, SavedConversation } from '@/lib/session-types'
 import { parseReplCommand } from '../commands'
 import { applyConfigToEnvForce, getConfigPath, loadConfig, saveConfig, type CliConfig } from '../config'
-import { exportSessionToFile } from '../export'
+import { autoExportSession, exportSessionToFile } from '../export'
 import { getHelpText, getLabels, type CliLabels, type CliLanguage } from '../i18n'
 import type { Renderer } from '../render'
 import {
@@ -123,6 +123,8 @@ export class TuiController {
   private notifyTimer: ReturnType<typeof setTimeout> | null = null
   /** 增量落盘失败只警告一次（成功后复位），避免生成过程中刷屏 */
   private progressSaveWarned = false
+  /** 自动导出失败只警告一次（成功后复位） */
+  private autoExportWarned = false
 
   constructor(options: TuiControllerOptions) {
     this.mode = options.mode
@@ -450,6 +452,21 @@ export class TuiController {
         this.pushSystem(`✖ ${(error as Error).message}`, 'error')
       }
     }
+    this.autoExportQuiet()
+  }
+
+  /** 自动导出 Markdown（与落盘同节奏，静默）；失败只警告一次，成功后复位 */
+  private autoExportQuiet(): void {
+    if (this.noSave || !this.current) return
+    try {
+      autoExportSession(loadConfig(), this.current.meta, this.current.content)
+      this.autoExportWarned = false
+    } catch (error) {
+      if (!this.autoExportWarned) {
+        this.autoExportWarned = true
+        this.pushSystem(this.labels.autoExportFailed((error as Error).message), 'warn')
+      }
+    }
   }
 
   private makeTuiRenderer(kind: RendererKind, ctx: RendererFactoryContext): Renderer {
@@ -679,6 +696,7 @@ export class TuiController {
     } catch (error) {
       this.pushSystem(`✖ ${(error as Error).message}`, 'error')
     }
+    this.autoExportQuiet()
   }
 
   /** ink <Static> 按引用比较 items，必须不可变更新 */

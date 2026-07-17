@@ -4,7 +4,7 @@ import type { ChatMode } from '@/lib/modes/types'
 import { checkContentSafety } from '@/lib/security-core'
 import { yellow } from './ansi'
 import { isEnvConfigComplete, type CliConfig } from './config'
-import { exportSessionToFile } from './export'
+import { autoExportSession, exportSessionToFile } from './export'
 import { getLabels } from './i18n'
 import { runCompareTurn, runReview, runRevise, runRoundtable, type SessionIO } from './session'
 import { newConversationMeta, saveSession } from './storage'
@@ -76,8 +76,8 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
     out: process.stdout,
     json: options.json,
     labels,
-    // 逐 speaker 增量落盘：进程被杀时已完成内容不丢。中途写盘失败静默
-    // （结束时的 saveSession 会再写一次并把错误抛给顶层显式报告）
+    // 逐 speaker 增量落盘 + 自动导出：进程被杀时已完成内容不丢。中途失败
+    // 静默（结束时会再写一次并显式报告）
     ...(options.noSave
       ? {}
       : {
@@ -85,8 +85,9 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
             content = snapshot
             try {
               saveSession(meta, content)
+              autoExportSession(options.config, meta, content)
             } catch {
-              /* 末尾 saveSession 显式报错 */
+              /* 末尾的落盘/导出会再试并显式报错 */
             }
           },
         }),
@@ -112,6 +113,11 @@ async function runOneShot(options: AppOptions, labels: ReturnType<typeof getLabe
   if (!options.noSave) {
     const file = saveSession(meta, content)
     process.stderr.write(`${labels.saved(file)}\n`)
+    try {
+      autoExportSession(options.config, meta, content)
+    } catch (error) {
+      process.stderr.write(`${yellow(labels.autoExportFailed((error as Error).message))}\n`)
+    }
   }
   if (options.exportPath !== undefined) {
     const file = exportSessionToFile(meta, content, options.exportPath || undefined)

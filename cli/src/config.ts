@@ -40,8 +40,12 @@ export interface CliConfig {
   apiKeys: Record<string, string>
   baseUrls?: Record<string, string>
   maxTokens?: number
-  /** Markdown 导出目录（支持 ~ 前缀）；缺省 ~/Downloads */
+  /** 手动 /export 的默认目录（支持 ~ 前缀）；缺省 ~/Downloads */
   exportDir?: string
+  /** 自动导出：会话每次更新时同步写 Markdown 到 autoExportDir；缺省开启，false 关闭 */
+  autoExport?: boolean
+  /** 自动导出目录（支持 ~ 前缀）；缺省 ~/Documents/TrioChat */
+  autoExportDir?: string
   /** 默认回答字数区间（如 "200-400"）；用户在问题中明确要求篇幅时以用户为准 */
   answerRange?: string
 }
@@ -174,6 +178,10 @@ export function parseConfig(raw: string): CliConfig {
       ? { maxTokens: obj.maxTokens }
       : {}),
     ...(typeof obj.exportDir === 'string' && obj.exportDir ? { exportDir: obj.exportDir } : {}),
+    ...(typeof obj.autoExport === 'boolean' ? { autoExport: obj.autoExport } : {}),
+    ...(typeof obj.autoExportDir === 'string' && obj.autoExportDir
+      ? { autoExportDir: obj.autoExportDir }
+      : {}),
     ...(typeof obj.answerRange === 'string' && ANSWER_RANGE_PATTERN.test(obj.answerRange)
       ? { answerRange: obj.answerRange }
       : {}),
@@ -427,6 +435,8 @@ export async function runSetupWizard(existing?: CliConfig | null): Promise<CliCo
       ...(existing?.baseUrls ? { baseUrls: existing.baseUrls } : {}),
       ...(existing?.maxTokens ? { maxTokens: existing.maxTokens } : {}),
       ...(existing?.exportDir ? { exportDir: existing.exportDir } : {}),
+      ...(existing?.autoExport !== undefined ? { autoExport: existing.autoExport } : {}),
+      ...(existing?.autoExportDir ? { autoExportDir: existing.autoExportDir } : {}),
       ...(existing?.answerRange ? { answerRange: existing.answerRange } : {}),
     }
     saveConfig(config)

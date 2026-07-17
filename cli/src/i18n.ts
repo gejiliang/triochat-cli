@@ -30,6 +30,7 @@ export interface CliLabels {
   phaseRevise: string
   saved: (file: string) => string
   exported: (file: string) => string
+  autoExportFailed: (message: string) => string
   noConversation: string
   unknownCommand: (cmd: string) => string
   modeSwitched: (mode: string) => string
@@ -109,6 +110,7 @@ const ZH: CliLabels = {
   phaseRevise: '◆ 修订',
   saved: file => `已保存: ${file}`,
   exported: file => `已导出: ${file}`,
+  autoExportFailed: message => `自动导出失败: ${message}（可在 config.json 调整 autoExport / autoExportDir）`,
   noConversation: '当前没有可操作的会话',
   unknownCommand: cmd => `未知命令: ${cmd}（/help 查看命令）`,
   modeSwitched: mode => `已切换到 ${mode} 模式（新会话）`,
@@ -204,6 +206,7 @@ const EN: CliLabels = {
   phaseRevise: '◆ Revise',
   saved: file => `Saved: ${file}`,
   exported: file => `Exported: ${file}`,
+  autoExportFailed: message => `Auto-export failed: ${message} (adjust autoExport / autoExportDir in config.json)`,
   noConversation: 'No active conversation',
   unknownCommand: cmd => `Unknown command: ${cmd} (see /help)`,
   modeSwitched: mode => `Switched to ${mode} mode (new conversation)`,

@@ -66,7 +66,9 @@ TUI 内输入 `/` 弹出命令菜单（↑↓ 选择、Tab 补全、Enter 执行
     { "model": "llama3.3", "provider": "ollama" }
   ],
   "maxTokens": 4000,          // 推理模型（思考型）建议 ≥4000（128-32768）
-  "exportDir": "~/Downloads", // Markdown 导出目录（可选，默认 ~/Downloads）
+  "exportDir": "~/Downloads", // 手动 /export 的默认目录（可选，默认 ~/Downloads）
+  "autoExport": true,                      // 自动导出开关（可选，默认开启；false 关闭）
+  "autoExportDir": "~/Documents/TrioChat", // 自动导出目录（可选，默认 ~/Documents/TrioChat）
   "answerRange": "200-400"    // 默认回答字数区间（可选）；问题中明确要求篇幅时以用户为准
 }
 ```
@@ -83,7 +85,7 @@ TUI 内输入 `/` 弹出命令菜单（↑↓ 选择、Tab 补全、Enter 执行
 | `LLM_MAX_TOKENS` / `LLM_ANSWER_RANGE` | 输出上限 / 回答字数区间 |
 | `LLM_PROMPT_COMPARE` 等 | 角色 prompt 覆盖（见下节），优先于 prompt 文件 |
 
-会话自动保存到 `~/.triochat/sessions/`，可随时 `/export` 为 Markdown（含 AI 生成内容标注）。
+会话自动保存到 `~/.triochat/sessions/`（JSON，`/load` 可回放），同时**自动导出 Markdown** 到 `autoExportDir`（默认 `~/Documents/TrioChat`，一场对话一个文件、随对话进行实时更新，含 AI 生成内容标注；`"autoExport": false` 可关闭）。`/export [路径]` 仍可手动导出一份到任意位置（默认 `exportDir`）。
 
 ## 自定义 Prompt
 

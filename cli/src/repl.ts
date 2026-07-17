@@ -6,7 +6,7 @@ import type { ConversationMeta, SavedConversation } from '@/lib/session-types'
 import { bold, dim, red, yellow } from './ansi'
 import { parseReplCommand } from './commands'
 import { getConfigPath, loadConfig, saveConfig, type CliConfig } from './config'
-import { exportSessionToFile } from './export'
+import { autoExportSession, exportSessionToFile } from './export'
 import { getHelpText, getLabels, type CliLanguage } from './i18n'
 import { runCompareTurn, runReview, runRevise, runRoundtable, type SessionIO } from './session'
 import { listSessions, newConversationMeta, saveSession } from './storage'
@@ -57,6 +57,21 @@ export async function startRepl(options: ReplOptions): Promise<void> {
   const promptText = () => `${dim(`[${mode}]`)} > `
 
   let progressSaveWarned = false
+  let autoExportWarned = false
+
+  // 自动导出 Markdown（与落盘同节奏，静默）；失败只警告一次，成功后复位
+  const autoExportQuiet = (): void => {
+    if (options.noSave || !current) return
+    try {
+      autoExportSession(loadConfig(), current.meta, current.content)
+      autoExportWarned = false
+    } catch (error) {
+      if (!autoExportWarned) {
+        autoExportWarned = true
+        out.write(`${yellow(labels.autoExportFailed((error as Error).message))}\n`)
+      }
+    }
+  }
 
   const makeIO = (): SessionIO => ({
     promptUser: async question => {
@@ -80,6 +95,7 @@ export async function startRepl(options: ReplOptions): Promise<void> {
           out.write(`${red(`✖ ${(error as Error).message}`)}\n`)
         }
       }
+      autoExportQuiet()
     },
   })
 
@@ -87,6 +103,7 @@ export async function startRepl(options: ReplOptions): Promise<void> {
     if (options.noSave || !current) return
     const file = saveSession(current.meta, current.content)
     out.write(`${dim(labels.saved(file))}\n`)
+    autoExportQuiet()
   }
 
   const startConversation = (question: string): CurrentConversation => ({
