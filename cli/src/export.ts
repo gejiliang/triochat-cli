@@ -49,7 +49,8 @@ export function resolveExportDir(): string {
 
 function exportFileSlug(meta: ConversationMeta): string {
   const date = new Date(meta.createdAt).toISOString().slice(0, 10)
-  const title = (meta.title || 'untitled').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40)
+  // 除文件系统非法字符外，同时剔除 Obsidian 文件名不支持的 # ^ [ ]
+  const title = (meta.title || 'untitled').replace(/[\\/:*?"<>|#^[\]\s]+/g, '-').slice(0, 40)
   return `triochat-${title}-${date}`
 }
 

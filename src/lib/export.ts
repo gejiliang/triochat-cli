@@ -11,6 +11,21 @@ interface ExportMessage {
 
 const AI_GENERATED_LABEL = 'AI 生成合成内容'
 
+/** YAML 双引号字符串转义（frontmatter 安全：标题可含引号/冒号等任意字符） */
+function yamlQuote(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+/** 本地时区 ISO（秒级，无时区后缀）—— Obsidian 的 date 属性可直接识别 */
+function localIso(timestamp: number): string {
+  const d = new Date(timestamp)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  )
+}
+
 export interface CompareTurnExport {
   userMessage: string
   responses: { speakerId: string; speakerLabel: string; content: string }[]
@@ -25,16 +40,26 @@ export function exportToMarkdown(
   compareTurns?: CompareTurnExport[]
 ): string {
   const modeConfig = getModeConfig(conversation.mode)
+  const title = conversation.title || '对话记录'
   const lines: string[] = [
-    `# ${conversation.title || '对话记录'}`,
-    '',
-    `- 模式: ${modeConfig.label}`,
-    `- 时间: ${new Date(conversation.createdAt).toLocaleString('zh-CN')}`,
-    `- 内容标识: ${AI_GENERATED_LABEL}`,
-    '',
-    `> 本文档包含由 AI 生成的合成内容，请结合上下文审慎使用。`,
-    '',
+    // Obsidian 兼容：YAML frontmatter 承载元数据（Properties 面板 / Dataview 可查询）
     '---',
+    `title: ${yamlQuote(title)}`,
+    `date: ${localIso(conversation.createdAt)}`,
+    `mode: ${conversation.mode}`,
+    `mode_label: ${yamlQuote(modeConfig.label)}`,
+    `session: ${conversation.id}`,
+    'tags:',
+    '  - triochat',
+    `  - ${conversation.mode}`,
+    'ai_generated: true',
+    '---',
+    '',
+    `# ${title}`,
+    '',
+    // 合规：AI 生成标识须正文可见；[!note] 在 Obsidian/GitHub 渲染为 callout
+    `> [!note] ${AI_GENERATED_LABEL}`,
+    '> 本文档包含由 AI 生成的合成内容，请结合上下文审慎使用。',
     '',
   ]
 
