@@ -1,5 +1,17 @@
 # TrioChat CLI
 
+> ## ⚠️ 本仓库已归档（2026-07-30）
+>
+> TrioChat CLI 的源码已并入 TrioChat 主仓的 monorepo，路径 `packages/cli/`。
+> 本仓库转为**只读归档**，不再接受改动，也不再同步。
+>
+> - 源码与 issue：<https://github.com/gejiliang/trio>
+> - npm 包不受影响，安装方式不变：`npx triochat` / `brew install gejiliang/tap/triochat`
+>
+> 合并原因：本仓库与主仓之前靠单向脚本同步同一份代码，两边各存一份
+> `prompt-safety.ts` 与 `security-core.ts`（安全核心），有静默分叉风险；
+> 而两个 repo 的存在只为不同的分发渠道，分发渠道不需要 repo 边界。
+
 三人行 TrioChat 的终端版本 —— 全屏 TUI 里让多个 AI 模型（最多 6 个）同台对话：并行对比、圆桌辩论、生成审查。本地运行、纯 BYOK（自带 API key）、无需账号。
 
 Multi-model AI roundtable in your terminal: compare answers side by side, run structured debates, and review drafts — fully local, bring your own OpenAI-compatible API keys, no account required.
